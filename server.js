@@ -1,33 +1,26 @@
+require('dotenv').config();
 const express = require('express');
-const app = express()
-const port = 3001
+const mongoose = require('mongoose');
+const User = require('./models/User');
 
-const users = [
-    {
-        id: 1,
-        name: "Giorgi",
-        age: 28,
-        position: "Developer"
-    },
-    {
-        id: 2,
-        name: "Ana",
-        age: 25,
-        position: "Designer"
-    },
-    {
-        id: 3,
-        name: "Irakli",
-        age: 23,
-        position: "Developer"
-    },
-    {
-        id: 4,
-        name: "Giorgi",
-        age: 24,
-        position: "QA Engineer"
-    }
-]
+const app = express();
+const port = process.env.PORT || 3001;
+
+// MongoDB დაკავშირება
+const mongoURI = process.env.MONGO_URI;
+
+if (mongoURI) {
+    mongoose.connect(mongoURI, { dbName: 'Portfolio' })
+        .then(() => {
+            console.log('MongoDB Portfolio ბაზასთან დაკავშირება წარმატებით განხორციელდა');
+        })
+        .catch((err) => {
+            console.error('MongoDB-სთან დაკავშირების შეცდომა:', err);
+        });
+} else {
+    console.warn('შენიშვნა: MONGO_URI არ არის მითითებული .env ფაილში');
+}
+
 
 app.use(express.json());
 
@@ -41,111 +34,139 @@ app.get('/', (req, res) => {
     res.send('Hello World!')
 })
 
-app.get('/tbc', (req, res) => {
-    res.send('TBC ტექ სკოლა')
-})
+// ყველა მომხმარებლის წამოღება
+app.get('/api/users', async (req, res) => {
+    try {
+        const users = await User.find();
+        res.json(users);
+    } catch (error) {
+        res.status(500).json({
+            message: 'მონაცემების წამოღების შეცდომა',
+            error: error.message
+        });
+    }
+});
 
-app.get('/gamarjoba', (req, res) => {
-    res.send('გამარჯობა')
-})
+// ერთი მომხმარებლის წამოღება ID-ის მიხედვით
+app.get('/api/users/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const user = await User.findById(id);
 
-app.get('/api/users', (req, res) => {
-    const { position } = req.query;
+        if (!user) {
+            return res.status(404).json({ message: 'მომხმარებელი ვერ მოიძებნა' });
+        }
 
-    // const { name, age } = obj; // const name = obj.name   const age = obj.age
+        res.json(user);
+    } catch (error) {
+        if (error.name === 'CastError') {
+            return res.status(400).json({ message: 'არასწორი ID ფორმატი' });
+        }
 
-    if (position) {
-        const filteredUsers = users.filter(
-            user => user.position.toLowerCase() === position.toLowerCase()
+        res.status(500).json({
+            message: 'სერვერის შეცდომა',
+            error: error.message
+        });
+    }
+});
+
+app.post('/api/users', async (req, res) => {
+    try {
+        const { firstName, lastName, age, position, email } = req.body;
+
+        const newUser = await User.create({
+            firstName,
+            lastName,
+            age,
+            position,
+            email
+        });
+
+        res.status(201).json({
+            message: 'მომხმარებელი წარმატებით შეინახა ბაზაში',
+            user: newUser
+        });
+    } catch (error) {
+        if (error.name === 'ValidationError') {
+            const errorMessages = Object.values(error.errors).map(err => err.message);
+            return res.status(400).json({
+                message: 'ვალიდაციის შეცდომა',
+                errors: errorMessages
+            });
+        }
+
+        res.status(500).json({
+            message: 'სერვერის შეცდომა მონაცემების შენახვისას',
+            error: error.message
+        });
+    }
+});
+
+// მომხმარებლის განახლება ID-ის მიხედვით
+app.put('/api/users/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { firstName, lastName, age, position, email } = req.body;
+
+        const updatedUser = await User.findByIdAndUpdate(
+            id,
+            { firstName, lastName, age, position, email },
+            { new: true, runValidators: true }
         );
-        return res.json(filteredUsers);
-    }
 
-    res.json(users);
+        if (!updatedUser) {
+            return res.status(404).json({ message: 'მომხმარებელი ვერ მოიძებნა' });
+        }
+
+        res.json({
+            message: 'მომხმარებელი წარმატებით განახლდა',
+            user: updatedUser
+        });
+    } catch (error) {
+        if (error.name === 'ValidationError') {
+            const errorMessages = Object.values(error.errors).map(err => err.message);
+            return res.status(400).json({
+                message: 'ვალიდაციის შეცდომა',
+                errors: errorMessages
+            });
+        }
+
+        if (error.name === 'CastError') {
+            return res.status(400).json({ message: 'არასწორი ID ფორმატი' });
+        }
+
+        res.status(500).json({
+            message: 'სერვერის შეცდომა განახლებისას',
+            error: error.message
+        });
+    }
 });
 
-app.get('/api/users/:id', (req, res) => {
-    const id = parseInt(req.params.id, 10);
-    const user = users.find(u => u.id === id);
+// მომხმარებლის წაშლა ID-ის მიხედვით
+app.delete('/api/users/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const deletedUser = await User.findByIdAndDelete(id);
 
-    if (!user) {
-        return res.status(404).json({ message: 'User not found' });
+        if (!deletedUser) {
+            return res.status(404).json({ message: 'მომხმარებელი ვერ მოიძებნა' });
+        }
+
+        res.json({
+            message: 'მომხმარებელი წარმატებით წაიშალა',
+            user: deletedUser
+        });
+    } catch (error) {
+        if (error.name === 'CastError') {
+            return res.status(400).json({ message: 'არასწორი ID ფორმატი' });
+        }
+
+        res.status(500).json({
+            message: 'სერვერის შეცდომა წაშლისას',
+            error: error.message
+        });
     }
-
-    res.json(user);
 });
-
-app.post('/api/users', (req, res) => {
-    const { name, age, position } = req.body;
-
-    if (!name || !age || !position) {
-        return res.status(400).json({ message: 'Name, age, and position are required' });
-    }
-
-    const newId = users.length > 0 ? Math.max(...users.map(u => u.id)) + 1 : 1;
-
-    const newUser = {
-        id: newId,
-        name,
-        age: Number(age),
-        position
-    };
-
-    users.push(newUser);
-
-    res.status(201).json(newUser);
-});
-
-app.put('/api/users/:id', (req, res) => {
-    const id = parseInt(req.params.id, 10);
-    const user = users.find(u => u.id === id);
-
-    if (!user) {
-        return res.status(404).json({ message: 'User not found' });
-    }
-
-    const { name, age, position } = req.body;
-
-    if (!name || !age || !position) {
-        return res.status(400).json({ message: 'Name, age, and position are required' });
-    }
-
-    user.name = name;
-    user.age = Number(age);
-    user.position = position;
-
-    res.json(user);
-});
-
-app.patch('/api/users/:id', (req, res) => {
-    const id = parseInt(req.params.id, 10);
-    const user = users.find(u => u.id === id);
-
-    if (!user) {
-        return res.status(404).json({ message: 'User not found' });
-    }
-
-    const { name, age, position } = req.body;
-
-    if (name !== undefined) user.name = name;
-    if (age !== undefined) user.age = Number(age);
-    if (position !== undefined) user.position = position;
-
-    res.json(user);
-});
-
-app.delete('/api/users/:id', (req, res) => {
-    const id = parseInt(req.params.id, 10);
-    const index = users.findIndex(u => u.id === id);
-
-    if (index === -1) {
-        return res.status(404).json({ message: 'User not found' });
-    }
-
-    const deletedUser = users.splice(index, 1)[0];
-    res.json({ message: 'User deleted successfully', user: deletedUser });
-});
-
 
 app.listen(port, () => {
     console.log(`Example app listening on port ${port}`)

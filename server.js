@@ -1,5 +1,6 @@
 require('dotenv').config();
 const express = require('express');
+const cors = require('cors');
 const mongoose = require('mongoose');
 const User = require('./models/User');
 
@@ -22,6 +23,9 @@ if (mongoURI) {
 }
 
 
+app.use(cors({
+    origin: ['http://localhost:5173']
+}));
 app.use(express.json());
 
 app.use((req, res, next) => {

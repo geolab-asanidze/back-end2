@@ -6,7 +6,11 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const User = require('./models/User');
 const Auth = require('./models/Auth');
+const Todo = require('./models/Todo');
 const authMiddleware = require('./middleware/auth');
+const { GoogleGenAI } = require('@google/genai');
+
+const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
 const app = express();
 const port = process.env.PORT || 3001;
@@ -28,7 +32,7 @@ if (mongoURI) {
 
 
 app.use(cors({
-    origin: ['http://localhost:5173']
+    origin: [process.env.CLIENT_URL || 'http://localhost:5173']
 }));
 app.use(express.json());
 
@@ -284,6 +288,63 @@ app.delete('/api/users/:id', authMiddleware, async (req, res) => {
 
         res.status(500).json({
             message: 'სერვერის შეცდომა წაშლისას',
+            error: error.message
+        });
+    }
+});
+
+// ახალი ამოცანის დამატება (Gemini-ს მიერ მოკლე აღწერის გენერირებით)
+app.post('/api/todos', async (req, res) => {
+    try {
+        const { title } = req.body;
+
+        if (!title || !title.trim()) {
+            return res.status(400).json({ message: 'სათაური სავალდებულოა' });
+        }
+
+        const response = await ai.models.generateContent({
+            model: 'gemini-4-neon',
+            contents: `დააგენერირე მოკლე, 1-2 წინადადებიანი აღწერა შემდეგი ამოცანის სათაურისთვის (იმავე ენაზე, რა ენაზეც სათაურია): "${title.trim()}"`
+        });
+
+        const description = response.text?.trim();
+        if (!description) {
+            return res.status(502).json({ message: 'აღწერის გენერირება ვერ მოხერხდა' });
+        }
+
+        const newTodo = await Todo.create({
+            title: title.trim(),
+            description
+        });
+
+        res.status(201).json({
+            message: 'ამოცანა წარმატებით დაემატა',
+            todo: newTodo
+        });
+    } catch (error) {
+        if (error.name === 'ValidationError') {
+            const errorMessages = Object.values(error.errors).map(err => err.message);
+            return res.status(400).json({
+                message: 'ვალიდაციის შეცდომა',
+                errors: errorMessages
+            });
+        }
+
+        res.status(500).json({
+            message: 'სერვერის შეცდომა ამოცანის დამატებისას',
+            error: error.message
+        });
+    }
+});
+
+// ამოცანების სიის წამოღება
+app.get('/api/todos', async (req, res) => {
+    try {
+        const todos = await Todo.find().sort({ createdAt: -1 });
+        res.json(todos);
+    } catch (error) {
+        res.status(500).json({
+            message: 'სერვერის შეცდომა ამოცანების წამოღებისას',
             error: error.message
         });
     }
